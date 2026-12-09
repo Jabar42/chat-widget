@@ -381,9 +381,16 @@ export function useHermesChat(
   const streamTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const awayShown = useRef<boolean>(false);
   const heartbeat = useRef<ReturnType<typeof setInterval> | null>(null);
+  // The current turn: open from sendMessage until the reply's done. Used to
+  // tell Opsroom's receipt ack (an empty `done` that arrives first) from the
+  // end of a reply, and to skip it after `away`.
+  const turnOpen = useRef<boolean>(false);
+  const turnFrames = useRef<number>(0);
+  const awayThisTurn = useRef<boolean>(false);
 
   // ---- WebSocket message handler ----
   const handleFrame = useCallback((frame: Frame) => {
+    if (turnOpen.current && frame.type !== "session") turnFrames.current += 1;
     switch (frame.type) {
       case "token": {
         currentTextRef.current += frame.text;
@@ -419,17 +426,32 @@ export function useHermesChat(
         break;
       }
 
-      case "done":
-        // Finalise the current assistant message
+      case "done": {
+        // Opsroom acknowledges receipt with an empty `done` before the agent
+        // starts. Treating it as the end of the turn hid the typing dots for
+        // the ~3 s until `typing` arrived: keep waiting instead (watchdog on).
+        const receipt =
+          turnOpen.current && turnFrames.current === 1 && !frame.messageId &&
+          !currentTextRef.current && !awayThisTurn.current;
         currentTextRef.current = "";
         currentMsgIdRef.current = "";
         if (streamTimeout.current) {
           clearTimeout(streamTimeout.current);
           streamTimeout.current = null;
         }
+        if (receipt) {
+          streamTimeout.current = setTimeout(() => {
+            turnOpen.current = false;
+            setMessages(dropEmptyAssistant);
+            setStatus((s) => (s === "streaming" ? "idle" : s));
+          }, STREAM_WATCHDOG_MS);
+          break;
+        }
+        turnOpen.current = false;
         setMessages(dropEmptyAssistant);
         setStatus("idle");
         break;
+      }
 
       case "status":
         if (frame.status === "typing") {
@@ -448,6 +470,8 @@ export function useHermesChat(
             clearTimeout(streamTimeout.current);
             streamTimeout.current = null;
           }
+          awayThisTurn.current = true;
+          turnOpen.current = false;
           if (!awayShown.current && awayMessage) {
             awayShown.current = true;
             setMessages((prev) => [
@@ -474,6 +498,7 @@ export function useHermesChat(
           // Still waiting for the reply to the last question: keep the typing
           // indicator; otherwise the conversation is settled.
           if (last.role === "assistant") {
+            turnOpen.current = false;
             currentTextRef.current = "";
             currentMsgIdRef.current = "";
             if (streamTimeout.current) {
@@ -542,6 +567,7 @@ export function useHermesChat(
         break;
 
       case "error":
+        turnOpen.current = false;
         if (streamTimeout.current) {
           clearTimeout(streamTimeout.current);
           streamTimeout.current = null;
@@ -727,6 +753,9 @@ export function useHermesChat(
 
       currentTextRef.current = "";
       currentMsgIdRef.current = msgId;
+      turnOpen.current = true;
+      turnFrames.current = 0;
+      awayThisTurn.current = false;
 
       setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
       setStatus("streaming");

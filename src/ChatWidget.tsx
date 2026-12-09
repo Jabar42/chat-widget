@@ -88,6 +88,19 @@ export function renderMarkdown(text: string): string {
     }
   );
 
+  // Bare URLs (the agent often writes them plain): clickable, with a short
+  // label (host + path, no protocol) so a long address does not break the
+  // bubble into five lines. Skips URLs already inside an <a> from above.
+  html = html.replace(
+    /(^|[\s(•])(https?:\/\/[^\s<)]+[^\s<).,;:!?])/g,
+    (_: string, pre: string, href: string) => {
+      const attr = href.replace(/"/g, "&quot;");
+      let label = href.replace(/^https?:\/\/(www\.)?/i, "");
+      if (label.length > 42) label = label.slice(0, 40) + "…";
+      return `${pre}<a href="${attr}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    }
+  );
+
   html = html.replace(/^#{1,4}\s+(.+)$/gm, "<strong>$1</strong>");
   html = html.replace(/^[\t ]*[-*]\s+(.+)$/gm, "• $1");
   html = html.replace(/\n\n/g, "<br><br>");
@@ -299,6 +312,7 @@ function ChatWidgetInner({
   );
 
   const messagesEnd = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
@@ -327,8 +341,10 @@ function ChatWidgetInner({
   // The welcome bubble must show even while the WebSocket is connecting —
   // otherwise the panel looks dead (blank + typing dots) until the socket
   // opens. Connection failures should not hide the greeting either.
-  const welcomeVisible = welcomeShown && allMessages.length === 0 && status !== "streaming";
-  const suggestionsVisible = welcomeVisible && suggestions.length > 0;
+  // The greeting stays at the top of the conversation (it used to vanish with
+  // the first message); suggestions only make sense before anything was said.
+  const welcomeVisible = welcomeShown;
+  const suggestionsVisible = welcomeVisible && allMessages.length === 0 && suggestions.length > 0;
 
   // Mirror the open state so it survives remounts (same tab only).
   useEffect(() => {
@@ -369,6 +385,39 @@ function ChatWidgetInner({
     };
   }, [open, inline]);
 
+  // Phones: keep the panel inside the VISIBLE part of the screen. When the
+  // keyboard opens, Firefox Android and iOS Safari shrink only the visual
+  // viewport; the panel (position:fixed, sized to the layout viewport) stayed
+  // full height and the keyboard covered the input. The CSS for <=480px reads
+  // these two variables.
+  useEffect(() => {
+    if (!open || inline || typeof window.matchMedia !== "function") return;
+    const vv = window.visualViewport;
+    const el = windowRef.current;
+    if (!vv || !el || !window.matchMedia("(max-width: 480px)").matches) return;
+    let frame = 0;
+    const apply = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        el.style.setProperty("--chat-vv-height", `${Math.round(vv.height)}px`);
+        el.style.setProperty("--chat-vv-top", `${Math.round(vv.offsetTop)}px`);
+        // the last message stays in view above the keyboard
+        const list = listRef.current;
+        if (list && document.activeElement === inputRef.current) list.scrollTop = list.scrollHeight;
+      });
+    };
+    apply();
+    vv.addEventListener("resize", apply);
+    vv.addEventListener("scroll", apply);
+    return () => {
+      cancelAnimationFrame(frame);
+      vv.removeEventListener("resize", apply);
+      vv.removeEventListener("scroll", apply);
+      el.style.removeProperty("--chat-vv-height");
+      el.style.removeProperty("--chat-vv-top");
+    };
+  }, [open, inline]);
+
   // After closing, focus returns to the launcher (keyboard and screen readers
   // otherwise land at the top of the page).
   useEffect(() => {
@@ -388,9 +437,30 @@ function ChatWidgetInner({
     return () => clearTimeout(timer);
   }, [open, inline, teaserDelay]);
 
+  // Scroll inside the list only: scrollIntoView also moves the page and the
+  // visual viewport on phones, which made the panel jump under the keyboard.
+  // A long new reply is shown from its first line, not from its end.
+  const lastCount = useRef(0);
+  const anchoredId = useRef<string>("");
   useEffect(() => {
-    messagesEnd.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    const list = listRef.current;
+    if (!list) return;
+    const grew = messages.length > lastCount.current;
+    lastCount.current = messages.length;
+    const last = messages[messages.length - 1];
+    // A long reply was anchored at its first line: later updates of the same
+    // turn (its `done`, the typing dots going away) must not yank it down.
+    if (!grew && last && last.id === anchoredId.current) return;
+    const bubbles = list.querySelectorAll<HTMLElement>("[data-chat-msg]");
+    const lastEl = bubbles[bubbles.length - 1];
+    if (last?.role === "assistant" && last.text && lastEl && lastEl.offsetHeight > list.clientHeight * 0.6) {
+      anchoredId.current = last.id;
+      list.scrollTo({ top: Math.max(0, lastEl.offsetTop - 12), behavior: "smooth" });
+      return;
+    }
+    anchoredId.current = "";
+    list.scrollTo({ top: list.scrollHeight, behavior: grew ? "smooth" : "auto" });
+  }, [messages, status]);
 
   // On a touch screen focusing the input would raise the keyboard over the
   // greeting and the suggestions, so there the panel itself takes focus and
@@ -513,12 +583,22 @@ function ChatWidgetInner({
         .chat-launcher:hover { filter:brightness(1.06); }
         .chat-header-btn:hover { background:var(--chat-close-btn-hover-bg, rgba(255,255,255,.22)) !important; }
         @media (max-width: 480px) {
+          /* Full screen on phones, sized to the VISUAL viewport: Firefox Android
+             and iOS Safari do not shrink the layout viewport when the keyboard
+             opens, so height:100% left the input under the keyboard. The vars
+             come from window.visualViewport (see the effect in ChatWidgetInner). */
           .chat-window, .chat-window-out {
-            width: 100% !important; height: 100% !important;
-            max-width: 100% !important; max-height: 100% !important;
-            bottom: 0 !important; right: 0 !important;
+            width: 100% !important;
+            height: var(--chat-vv-height, 100dvh) !important;
+            max-width: 100% !important; max-height: none !important;
+            top: var(--chat-vv-top, 0px) !important; bottom: auto !important;
+            left: 0 !important; right: 0 !important;
             border-radius: 0 !important;
           }
+          .chat-window > div:first-child { border-radius: 0 !important; }
+          .chat-input { font-size: 16px !important; }
+          .chat-composer { padding-bottom: max(12px, env(safe-area-inset-bottom)) !important; }
+          .chat-expand-btn { display: none !important; }
           .chat-teaser { right: 16px !important; left: 16px !important; max-width: none !important; }
         }
       `}</style>
@@ -702,7 +782,7 @@ function ChatWidgetInner({
               </button>
               {!inline && (
                 <button
-                  className="chat-header-btn"
+                  className="chat-header-btn chat-expand-btn"
                   onClick={() => setExpanded((v) => !v)}
                   style={headerButton}
                   aria-label={expanded ? "Reducir chat" : "Ampliar chat"}
@@ -725,8 +805,8 @@ function ChatWidgetInner({
             </div>
           </div>
 
-          <div data-chat-messages role="log" aria-live="polite" aria-relevant="additions text" aria-busy={loading} style={{
-            flex: 1, overflowY: "auto", overscrollBehavior: "contain",
+          <div ref={listRef} data-chat-messages role="log" aria-live="polite" aria-relevant="additions text" aria-busy={loading} style={{
+            flex: 1, overflowY: "auto", overscrollBehavior: "contain", position: "relative",
             touchAction: "pan-y", padding: "12px 16px",
             display: "flex", flexDirection: "column", gap: 10,
             fontFamily: "var(--chat-font-body, 'Nunito', sans-serif)",
@@ -817,6 +897,7 @@ function ChatWidgetInner({
                 <BotRow key={msg.id} show={hasIdentity} url={avatarUrl} name={displayName}>
                   <div
                     className="bot-msg"
+                    data-chat-msg=""
                     style={{
                       ...bubbleBase,
                       background: "var(--chat-bot-bubble, #F4F4F5)",
@@ -857,11 +938,11 @@ function ChatWidgetInner({
               color: "var(--chat-error-text, #B91C1C)",
               borderTop: "1px solid var(--chat-error-border, #FECACA)",
             }}>
-              ⚠️ No se pudo conectar con el servidor. Verificá tu conexión e intentá de nuevo.
+              ⚠️ No se pudo conectar. Revisa tu conexión e inténtalo de nuevo.
             </div>
           )}
 
-          <div style={{
+          <div className="chat-composer" style={{
             display: "flex", gap: 8, padding: "12px 16px 16px", alignItems: "flex-end",
             borderTop: "1px solid var(--chat-border, #E4E4E7)", flexShrink: 0,
           }}>
@@ -881,7 +962,7 @@ function ChatWidgetInner({
               placeholder={`Escríbele a ${displayName}...`}
               aria-label="Mensaje"
               maxLength={maxLength}
-              disabled={loading}
+              className="chat-input"
               style={{
                 flex: 1, padding: "10px 14px", margin: 0,
                 border: "1px solid var(--chat-border, #E4E4E7)",
@@ -1023,7 +1104,7 @@ function FormBubble({
     if (disabled || submitted) return;
     for (const f of visible) {
       if (f.required && !String(values[f.name] ?? "").trim()) {
-        setError(`Completá «${f.label}».`);
+        setError(`Completa «${f.label}».`);
         return;
       }
     }
