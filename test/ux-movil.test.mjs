@@ -44,3 +44,8 @@ test("a message typed while the socket is not open is queued and sent on open, n
   assert.ok(bundle.includes("outbox.current.push(frame)"), "message must be queued when not connected");
   assert.match(bundle, /const queued = outbox\.current\.splice\(0\)/);
 });
+
+test("on touch screens the launcher steps aside while the visitor types in a field of the page", () => {
+  assert.ok(bundle.includes("pageTyping"), "launcher must hide while a page field has focus");
+  assert.match(bundle, /closest\(".chat-window, .chat-window-out, .chat-launcher"\)/);
+});

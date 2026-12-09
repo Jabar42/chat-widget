@@ -304,6 +304,26 @@ function ChatWidgetInner({
   const [expanded, setExpanded] = useState(false);
   const [input, setInput] = useState("");
   const [teaserVisible, setTeaserVisible] = useState(false);
+  // On touch screens the floating launcher sat on top of the page's own
+  // forms (a booking or contact field near the bottom-right, the keyboard
+  // open). While the visitor types in a field of the PAGE, it steps aside.
+  const [pageTyping, setPageTyping] = useState(false);
+  useEffect(() => {
+    if (inline || typeof window.matchMedia !== "function") return;
+    if (!window.matchMedia("(pointer: coarse)").matches) return;
+    const isField = (el: EventTarget | null) =>
+      el instanceof HTMLElement &&
+      (el.matches("input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]), textarea, select") || el.isContentEditable) &&
+      !el.closest(".chat-window, .chat-window-out, .chat-launcher");
+    const onIn = (e: FocusEvent) => { if (isField(e.target)) setPageTyping(true); };
+    const onOut = (e: FocusEvent) => { if (isField(e.target) && !isField(e.relatedTarget)) setPageTyping(false); };
+    document.addEventListener("focusin", onIn);
+    document.addEventListener("focusout", onOut);
+    return () => {
+      document.removeEventListener("focusin", onIn);
+      document.removeEventListener("focusout", onOut);
+    };
+  }, [inline]);
   // If the widget mounts already open (persisted state), the welcome message
   // must be visible too — otherwise the panel shows blank with no greeting.
   // Only skip the welcome when there is restored history (messages exist).
@@ -603,7 +623,7 @@ function ChatWidgetInner({
         }
       `}</style>
 
-      {!inline && !open && teaserVisible && (
+      {!inline && !open && !pageTyping && teaserVisible && (
         <div
           className="chat-teaser"
           role="status"
@@ -646,7 +666,7 @@ function ChatWidgetInner({
         </div>
       )}
 
-      {!inline && !open && (
+      {!inline && !open && !pageTyping && (
         <button
           ref={launcherRef}
           className="chat-launcher"
