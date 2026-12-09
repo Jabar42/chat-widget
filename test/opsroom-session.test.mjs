@@ -44,3 +44,9 @@ test("away is announced and the watchdog waits for unstreamed replies", () => {
 test("the input placeholder uses neutral Spanish, not voseo", () => {
   assert.ok(!bundle.includes("Escribile"), "«Escribile» is Rioplatense voseo; use «Escríbele»");
 });
+
+test("keepalive beats Cloudflare's idle cut and the tab revives the socket on return", () => {
+  assert.ok(mod.HEARTBEAT_MS < 100000, "heartbeat must be shorter than Cloudflare's ~100 s idle timeout");
+  assert.ok(bundle.includes('{"type":"ping"}'), "ping frame missing");
+  for (const ev of ['"visibilitychange"', '"online"', '"focus"']) assert.ok(bundle.includes(ev), `${ev} listener missing`);
+});

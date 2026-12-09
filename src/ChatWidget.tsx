@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import type { ReactNode } from "react";
 import { useHermesChat } from "./useHermesChat";
 import type { ActionData, CardData, FormData, Message } from "./useHermesChat";
-export { historyMessages, STREAM_WATCHDOG_MS, DEFAULT_AWAY_MESSAGE } from "./useHermesChat";
+export { historyMessages, STREAM_WATCHDOG_MS, DEFAULT_AWAY_MESSAGE, HEARTBEAT_MS } from "./useHermesChat";
 
 export interface ChatWidgetProps {
   /** WebSocket URL for the Hermes WebChat plugin, e.g. "ws://vps-tp3.com:8765" */

@@ -167,6 +167,12 @@ export interface UseHermesChatOptions {
   awayMessage?: string;
 }
 
+/**
+ * Keepalive. Cloudflare (proxy and tunnels) drops a WebSocket after ~100 s
+ * without traffic; Opsroom and Hermes both answer {"type":"ping"} with a pong.
+ */
+export const HEARTBEAT_MS = 25_000;
+
 /** Replies are not always streamed (Opsroom sends the whole answer at once). */
 export const STREAM_WATCHDOG_MS = 90_000;
 export const DEFAULT_AWAY_MESSAGE =
@@ -374,6 +380,7 @@ export function useHermesChat(
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const streamTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const awayShown = useRef<boolean>(false);
+  const heartbeat = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // ---- WebSocket message handler ----
   const handleFrame = useCallback((frame: Frame) => {
@@ -581,6 +588,12 @@ export function useHermesChat(
       clearTimeout(connectTimer);
       reconnectAttempt.current = 0;
       setStatus("idle");
+      if (heartbeat.current) clearInterval(heartbeat.current);
+      heartbeat.current = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          try { ws.send('{"type":"ping"}'); } catch { /* onclose reconnects */ }
+        }
+      }, HEARTBEAT_MS);
       // Opsroom: subscribe this socket to the session again and fetch what
       // arrived meanwhile. Only when the server handed us a token before.
       const token = loadResumeToken(namespace, sessionIdRef.current);
@@ -605,6 +618,10 @@ export function useHermesChat(
     ws.onclose = () => {
       wsRef.current = null;
       clearTimeout(connectTimer);
+      if (heartbeat.current) {
+        clearInterval(heartbeat.current);
+        heartbeat.current = null;
+      }
       // Auto-reconnect with backoff if not intentional
       if (reconnectAttempt.current < 5) {
         const delay = Math.min(1000 * 2 ** reconnectAttempt.current, 10000);
@@ -634,6 +651,10 @@ export function useHermesChat(
       clearTimeout(streamTimeout.current);
       streamTimeout.current = null;
     }
+    if (heartbeat.current) {
+      clearInterval(heartbeat.current);
+      heartbeat.current = null;
+    }
     if (wsRef.current) {
       wsRef.current.onclose = null; // prevent reconnect
       wsRef.current.close();
@@ -647,6 +668,32 @@ export function useHermesChat(
     connect();
     return () => disconnect();
   }, [connect, disconnect]);
+
+  // Back to the tab or back online: reconnect NOW instead of waiting for a
+  // backoff timer (browsers throttle timers in background tabs to about one a
+  // minute). On open the hook asks for the history, so a reply that arrived
+  // while the socket was down shows up immediately.
+  useEffect(() => {
+    const revive = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const ws = wsRef.current;
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+      if (reconnectTimer.current) {
+        clearTimeout(reconnectTimer.current);
+        reconnectTimer.current = null;
+      }
+      reconnectAttempt.current = 0;
+      connect();
+    };
+    document.addEventListener("visibilitychange", revive);
+    window.addEventListener("online", revive);
+    window.addEventListener("focus", revive);
+    return () => {
+      document.removeEventListener("visibilitychange", revive);
+      window.removeEventListener("online", revive);
+      window.removeEventListener("focus", revive);
+    };
+  }, [connect]);
 
   // Persist history on every change so a page navigation (Astro remount)
   // restores the visible conversation for the same session.

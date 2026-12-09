@@ -86,12 +86,12 @@ Servidor -> {"type":"history","ok":true,"messages":[{"id","role","text","at"}]}
 Servidor -> {"type":"status","status":"away"}                     (nadie puede contestar ahora: el equipo responderá)
 ```
 
-El historial del servidor reemplaza lo que hay en pantalla (trae las respuestas que llegaron mientras la página no estaba). `away` muestra una vez `awayMessage` (prop; `""` lo oculta). Las respuestas de Opsroom no llegan en streaming: el indicador de «escribiendo» espera hasta 90 s. Un servidor Hermes no manda estos frames y nada cambia para él.
+Cada 25 s el widget manda `{"type":"ping"}` (Cloudflare corta un WebSocket sin tráfico a los ~100 s) y al volver a la pestaña, recuperar la red o enfocar la ventana reconecta de inmediato y pide el historial. El historial del servidor reemplaza lo que hay en pantalla (trae las respuestas que llegaron mientras la página no estaba). `away` muestra una vez `awayMessage` (prop; `""` lo oculta). Las respuestas de Opsroom no llegan en streaming: el indicador de «escribiendo» espera hasta 90 s. Un servidor Hermes no manda estos frames y nada cambia para él.
 
 Mientras el paquete no esté en npm (falta el *trusted publisher*), se instala desde el release de GitHub:
 
 ```bash
-npm install https://github.com/Jabar42/chat-widget/releases/download/v0.5.1/tp3-chat-widget-0.5.1.tgz
+npm install https://github.com/Jabar42/chat-widget/releases/download/v0.5.2/tp3-chat-widget-0.5.2.tgz
 ```
 
 ## Personalización con CSS
