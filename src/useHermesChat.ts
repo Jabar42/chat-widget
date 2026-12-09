@@ -8,6 +8,14 @@
  * card), `form` (lead form), `action` (a button) and `event` (a page-measurable
  * event the widget re-emits as a CustomEvent). Any unknown frame type is
  * ignored, so the hook stays forward compatible with a newer server.
+ *
+ * Opsroom's chatweb plugin adds a resumable session: on the first message it
+ * sends `{type:"session", sessionId, token}`; on every (re)connection the hook
+ * sends `{type:"history", sessionId, token}` back and the server answers
+ * `{type:"history", ok, messages}` — so a reply that landed while the page was
+ * reloading or navigating is not lost. `{type:"status", status:"away"}` means
+ * the team was told and will answer later. Hermes servers never send these
+ * frames; nothing changes for them.
  */
 
 import { useRef, useState, useCallback, useEffect } from "react";
@@ -110,6 +118,26 @@ export interface FrameAction {
   url: string;
 }
 
+export interface FrameSession {
+  type: "session";
+  sessionId: string;
+  token: string;
+}
+
+export interface HistoryEntry {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  /** epoch ms */
+  at?: number;
+}
+
+export interface FrameHistory {
+  type: "history";
+  ok: boolean;
+  messages?: HistoryEntry[];
+}
+
 export interface FrameEvent {
   type: "event";
   name: string;
@@ -124,7 +152,9 @@ export type Frame =
   | FrameCard
   | FrameForm
   | FrameAction
-  | FrameEvent;
+  | FrameEvent
+  | FrameSession
+  | FrameHistory;
 
 export interface UseHermesChatOptions {
   /** WebSocket URL, e.g. "ws://vps-tp3.com:8765" or "wss://chat.tp3studio.com" */
@@ -133,6 +163,28 @@ export interface UseHermesChatOptions {
   sessionId?: string;
   /** Unique agent/session namespace for the sessionStorage keys */
   sessionNamespace?: string;
+  /** Shown once when the server says the team will answer later (`status: away`). */
+  awayMessage?: string;
+}
+
+/** Replies are not always streamed (Opsroom sends the whole answer at once). */
+export const STREAM_WATCHDOG_MS = 90_000;
+export const DEFAULT_AWAY_MESSAGE =
+  "Gracias por escribir. Le pasamos tu mensaje al equipo y te responderán aquí mismo en cuanto puedan.";
+
+/**
+ * The server's copy of the conversation (Opsroom `history` frame) as widget
+ * messages, or null when it cannot replace what is on screen. The server is
+ * authoritative: it has the replies that arrived while the page was away.
+ */
+export function historyMessages(frame: FrameHistory): Message[] | null {
+  if (!frame || frame.ok !== true || !Array.isArray(frame.messages) || !frame.messages.length) return null;
+  const out: Message[] = [];
+  for (const m of frame.messages) {
+    if (!m || (m.role !== "user" && m.role !== "assistant") || typeof m.text !== "string" || !m.text.trim()) continue;
+    out.push({ id: `srv-${String(m.id)}`, role: m.role, text: m.text, timestamp: Number.isFinite(m.at) ? Number(m.at) : Date.now() });
+  }
+  return out.length ? out : null;
 }
 
 export interface UseHermesChatReturn {
@@ -164,6 +216,33 @@ function storeSessionId(namespace: string, id: string): void {
     sessionStorage.setItem(`${key}-ts`, String(Date.now()));
   } catch {
     // storage unavailable — the id lives in memory for this mount only
+  }
+}
+
+/** Resume token Opsroom hands out with `session`; tied to the session id it came with. */
+function tokenKey(namespace: string): string {
+  return `hermes-chat-token-${namespace}`;
+}
+function storeResumeToken(namespace: string, sessionId: string, token: string): void {
+  try {
+    sessionStorage.setItem(tokenKey(namespace), JSON.stringify({ sessionId, token }));
+  } catch {
+    // storage unavailable — no resume after a reload, nothing else breaks
+  }
+}
+function loadResumeToken(namespace: string, sessionId: string): string | null {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(tokenKey(namespace)) || "null");
+    return v && v.sessionId === sessionId && typeof v.token === "string" ? v.token : null;
+  } catch {
+    return null;
+  }
+}
+function clearResumeToken(namespace: string): void {
+  try {
+    sessionStorage.removeItem(tokenKey(namespace));
+  } catch {
+    // ignore
   }
 }
 
@@ -264,6 +343,7 @@ export function useHermesChat(
   options: UseHermesChatOptions
 ): UseHermesChatReturn {
   const { hermesUrl, sessionId: externalSessionId, sessionNamespace } = options;
+  const awayMessage = options.awayMessage ?? DEFAULT_AWAY_MESSAGE;
   const namespace = sessionNamespace || "default";
 
   const [messages, setMessages] = useState<Message[]>(() =>
@@ -293,6 +373,7 @@ export function useHermesChat(
   const reconnectAttempt = useRef<number>(0);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const streamTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const awayShown = useRef<boolean>(false);
 
   // ---- WebSocket message handler ----
   const handleFrame = useCallback((frame: Frame) => {
@@ -357,9 +438,51 @@ export function useHermesChat(
           streamTimeout.current = setTimeout(() => {
             setMessages(dropEmptyAssistant);
             setStatus((s) => (s === "streaming" ? "idle" : s));
-          }, 30000);
+          }, STREAM_WATCHDOG_MS);
+        } else if (frame.status === "away") {
+          // Nobody can answer right now: the team got the message. Say so once.
+          if (streamTimeout.current) {
+            clearTimeout(streamTimeout.current);
+            streamTimeout.current = null;
+          }
+          if (!awayShown.current && awayMessage) {
+            awayShown.current = true;
+            setMessages((prev) => [
+              ...dropEmptyAssistant(prev),
+              { id: widgetId("away"), role: "assistant", text: awayMessage, timestamp: Date.now() },
+            ]);
+          } else {
+            setMessages(dropEmptyAssistant);
+          }
+          setStatus("idle");
         }
         break;
+
+      case "session":
+        if (frame.sessionId === sessionIdRef.current && typeof frame.token === "string") {
+          storeResumeToken(namespace, frame.sessionId, frame.token);
+        }
+        break;
+
+      case "history": {
+        const restored = historyMessages(frame);
+        if (restored) {
+          const last = restored[restored.length - 1];
+          // Still waiting for the reply to the last question: keep the typing
+          // indicator; otherwise the conversation is settled.
+          if (last.role === "assistant") {
+            currentTextRef.current = "";
+            currentMsgIdRef.current = "";
+            if (streamTimeout.current) {
+              clearTimeout(streamTimeout.current);
+              streamTimeout.current = null;
+            }
+            setStatus("idle");
+          }
+          setMessages(restored);
+        }
+        break;
+      }
 
       case "card":
         setMessages((prev) => [
@@ -436,7 +559,7 @@ export function useHermesChat(
         // Unknown frame type: ignore, stay forward compatible.
         break;
     }
-  }, []);
+  }, [namespace, awayMessage]);
 
   // ---- Connect WebSocket ----
   const connect = useCallback(() => {
@@ -458,6 +581,16 @@ export function useHermesChat(
       clearTimeout(connectTimer);
       reconnectAttempt.current = 0;
       setStatus("idle");
+      // Opsroom: subscribe this socket to the session again and fetch what
+      // arrived meanwhile. Only when the server handed us a token before.
+      const token = loadResumeToken(namespace, sessionIdRef.current);
+      if (token) {
+        try {
+          ws.send(JSON.stringify({ type: "history", sessionId: sessionIdRef.current, token }));
+        } catch {
+          // ignore: a fresh message re-subscribes the socket anyway
+        }
+      }
     };
 
     ws.onmessage = (event: MessageEvent) => {
@@ -489,7 +622,7 @@ export function useHermesChat(
     };
 
     wsRef.current = ws;
-  }, [hermesUrl, handleFrame]);
+  }, [hermesUrl, handleFrame, namespace]);
 
   // ---- Disconnect ----
   const disconnect = useCallback(() => {
@@ -603,6 +736,8 @@ export function useHermesChat(
     currentTextRef.current = "";
     currentMsgIdRef.current = "";
     clearStoredHistory(namespace);
+    clearResumeToken(namespace);
+    awayShown.current = false;
     if (!externalSessionId) {
       const id = createSessionId();
       sessionIdRef.current = id;

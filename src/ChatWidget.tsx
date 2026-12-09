@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import type { ReactNode } from "react";
 import { useHermesChat } from "./useHermesChat";
 import type { ActionData, CardData, FormData, Message } from "./useHermesChat";
+export { historyMessages, STREAM_WATCHDOG_MS, DEFAULT_AWAY_MESSAGE } from "./useHermesChat";
 
 export interface ChatWidgetProps {
   /** WebSocket URL for the Hermes WebChat plugin, e.g. "ws://vps-tp3.com:8765" */
@@ -52,6 +53,11 @@ export interface ChatWidgetProps {
   disclaimer?: string;
   /** Max characters per message, default 1500. */
   maxLength?: number;
+  /**
+   * Shown once when the server answers `status: away` (Opsroom: nobody can
+   * reply now, the team was notified). Default in Spanish; "" hides it.
+   */
+  awayMessage?: string;
 }
 
 /**
@@ -274,6 +280,7 @@ function ChatWidgetInner({
   inlineHeight = 560,
   disclaimer = "",
   maxLength = 1500,
+  awayMessage,
 }: ChatWidgetProps) {
   const inline = mode === "inline";
   // Persist the open state across page navigation: Astro remounts the widget
@@ -301,6 +308,7 @@ function ChatWidgetInner({
   const { messages, status, sendMessage, sendFormSubmit, clearHistory } = useHermesChat({
     hermesUrl,
     sessionNamespace: "default",
+    awayMessage,
   });
   const messageCount = useRef(messages.length);
   messageCount.current = messages.length;

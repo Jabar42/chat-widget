@@ -75,6 +75,25 @@ Servidor -> {"type":"token","text":"Hola! "}
 Servidor -> {"type":"done","messageId":"msg_1"}
 ```
 
+### Sesión reanudable (Opsroom chatweb, desde 0.5.0)
+
+Con el plugin `chatweb` de Opsroom (`wss://<host>/e/<espacio>/chatweb`) la conversación sobrevive a recargas y cambios de página:
+
+```
+Servidor -> {"type":"session","sessionId":"abc","token":"…"}      (con el primer mensaje; se guarda en sessionStorage)
+Cliente  -> {"type":"history","sessionId":"abc","token":"…"}      (al abrir cada conexión)
+Servidor -> {"type":"history","ok":true,"messages":[{"id","role","text","at"}]}
+Servidor -> {"type":"status","status":"away"}                     (nadie puede contestar ahora: el equipo responderá)
+```
+
+El historial del servidor reemplaza lo que hay en pantalla (trae las respuestas que llegaron mientras la página no estaba). `away` muestra una vez `awayMessage` (prop; `""` lo oculta). Las respuestas de Opsroom no llegan en streaming: el indicador de «escribiendo» espera hasta 90 s. Un servidor Hermes no manda estos frames y nada cambia para él.
+
+Mientras el paquete no esté en npm (falta el *trusted publisher*), se instala desde el release de GitHub:
+
+```bash
+npm install https://github.com/Jabar42/chat-widget/releases/download/v0.5.0/tp3-chat-widget-0.5.0.tgz
+```
+
 ## Personalización con CSS
 
 ```css
