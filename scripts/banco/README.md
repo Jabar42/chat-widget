@@ -18,3 +18,5 @@ node scripts/banco/probar.mjs    # requiere playwright con firefox y chromium
 simula el teclado reduciendo `visualViewport` a 480 px y comprueba: panel y caja por encima del teclado,
 caja a 16 px, sin botón ampliar, puntos de «escribiendo» tras el acuse de Opsroom, el teclado no se cierra
 al enviar, respuesta larga mostrada desde su primera línea, enlaces cortos y bienvenida conservada.
+
+`tarde.mjs` (0.6.1): envía antes de que exista el servidor; el mensaje debe verse al instante y llegar cuando el servidor aparece (antes se perdía).

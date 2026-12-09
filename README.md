@@ -91,7 +91,7 @@ Cada 25 s el widget manda `{"type":"ping"}` (Cloudflare corta un WebSocket sin t
 Mientras el paquete no esté en npm (falta el *trusted publisher*), se instala desde el release de GitHub:
 
 ```bash
-npm install https://github.com/Jabar42/chat-widget/releases/download/v0.6.0/tp3-chat-widget-0.6.0.tgz
+npm install https://github.com/Jabar42/chat-widget/releases/download/v0.6.1/tp3-chat-widget-0.6.1.tgz
 ```
 
 ## Personalización con CSS

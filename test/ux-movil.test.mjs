@@ -39,3 +39,8 @@ test("the expand button is hidden on phones (the panel is already full screen)",
 test("no voseo left in visible strings", () => {
   for (const w of ["Verificá", "intentá", "Completá", "Escribile"]) assert.ok(!bundle.includes(w), w);
 });
+
+test("a message typed while the socket is not open is queued and sent on open, not lost", () => {
+  assert.ok(bundle.includes("outbox.current.push(frame)"), "message must be queued when not connected");
+  assert.match(bundle, /const queued = outbox\.current\.splice\(0\)/);
+});

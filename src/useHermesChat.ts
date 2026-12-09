@@ -385,6 +385,10 @@ export function useHermesChat(
   // tell Opsroom's receipt ack (an empty `done` that arrives first) from the
   // end of a reply, and to skip it after `away`.
   const turnOpen = useRef<boolean>(false);
+  // Frames typed while the socket was not open (page just loaded, reconnecting
+  // after a network blip). They go out as soon as it opens; before, the text
+  // was cleared from the input and silently lost.
+  const outbox = useRef<string[]>([]);
   const turnFrames = useRef<number>(0);
   const awayThisTurn = useRef<boolean>(false);
 
@@ -594,7 +598,8 @@ export function useHermesChat(
   const connect = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
 
-    setStatus("connecting");
+    // a queued message keeps its typing indicator while we (re)connect
+    setStatus((st) => (st === "streaming" ? st : "connecting"));
     // If the socket does not open within CONNECT_TIMEOUT_MS, drop out of
     // "connecting" so the UI does not stay stuck on the typing indicator
     // with a disabled input forever (e.g. wrong host, no server, offline).
@@ -609,7 +614,7 @@ export function useHermesChat(
     ws.onopen = () => {
       clearTimeout(connectTimer);
       reconnectAttempt.current = 0;
-      setStatus("idle");
+      setStatus((st) => (st === "streaming" ? st : "idle"));
       if (heartbeat.current) clearInterval(heartbeat.current);
       heartbeat.current = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
@@ -624,6 +629,14 @@ export function useHermesChat(
           ws.send(JSON.stringify({ type: "history", sessionId: sessionIdRef.current, token }));
         } catch {
           // ignore: a fresh message re-subscribes the socket anyway
+        }
+      }
+      const queued = outbox.current.splice(0);
+      for (const f of queued) {
+        try {
+          ws.send(f);
+        } catch {
+          outbox.current.push(f);
         }
       }
     };
@@ -727,13 +740,7 @@ export function useHermesChat(
   const sendMessage = useCallback(
     (text: string) => {
       if (!text.trim()) return;
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-        // Try reconnecting, but do NOT fake a streaming turn: the message
-        // cannot be delivered, and setting "streaming" here would stick the
-        // UI on the typing indicator with a disabled input forever.
-        connect();
-        return;
-      }
+      const open = wsRef.current?.readyState === WebSocket.OPEN;
 
       const userMsg: Message = {
         id: `user-${Date.now()}`,
@@ -760,14 +767,30 @@ export function useHermesChat(
       setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
       setStatus("streaming");
 
-      // Send via WebSocket
-      wsRef.current.send(
-        JSON.stringify({
-          type: "message",
-          text: text.trim(),
-          sessionId: sessionIdRef.current,
-        })
-      );
+      const frame = JSON.stringify({
+        type: "message",
+        text: text.trim(),
+        sessionId: sessionIdRef.current,
+      });
+      if (open && wsRef.current) {
+        wsRef.current.send(frame);
+      } else {
+        // Not connected yet: show it, queue it and connect. The watchdog
+        // releases the typing indicator if the socket never comes back.
+        outbox.current.push(frame);
+        if (streamTimeout.current) clearTimeout(streamTimeout.current);
+        streamTimeout.current = setTimeout(() => {
+          turnOpen.current = false;
+          setMessages(dropEmptyAssistant);
+          setStatus((s) => (s === "streaming" ? "idle" : s));
+        }, STREAM_WATCHDOG_MS);
+        if (reconnectTimer.current) {
+          clearTimeout(reconnectTimer.current);
+          reconnectTimer.current = null;
+        }
+        reconnectAttempt.current = 0;
+        if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED || wsRef.current.readyState === WebSocket.CLOSING) connect();
+      }
     },
     [connect]
   );
