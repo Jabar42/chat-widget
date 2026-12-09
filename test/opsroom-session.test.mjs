@@ -50,3 +50,13 @@ test("keepalive beats Cloudflare's idle cut and the tab revives the socket on re
   assert.ok(bundle.includes('{"type":"ping"}'), "ping frame missing");
   for (const ev of ['"visibilitychange"', '"online"', '"focus"']) assert.ok(bundle.includes(ev), `${ev} listener missing`);
 });
+
+test("token text is captured when the frame arrives, not when React runs the updater", () => {
+  // Opsroom sends token+done in one packet; a lazy ref read inside setMessages saw the text
+  // already reset by done and the reply vanished (Firefox). See scripts/banco.
+  const i = bundle.indexOf('case "token"');
+  const block = bundle.slice(i, bundle.indexOf('case "done"', i));
+  assert.match(block, /const text = currentTextRef\.current/);
+  const updater = block.slice(block.indexOf("setMessages("));
+  assert.ok(!updater.includes("currentTextRef.current"), "the updater must not read currentTextRef");
+});
