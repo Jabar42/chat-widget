@@ -40,3 +40,7 @@ test("away is announced and the watchdog waits for unstreamed replies", () => {
   assert.ok(mod.DEFAULT_AWAY_MESSAGE.length > 20);
   assert.ok(mod.STREAM_WATCHDOG_MS >= 60000, "Opsroom replies arrive whole: 30 s was too short");
 });
+
+test("the input placeholder uses neutral Spanish, not voseo", () => {
+  assert.ok(!bundle.includes("Escribile"), "«Escribile» is Rioplatense voseo; use «Escríbele»");
+});

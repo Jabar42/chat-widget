@@ -878,7 +878,7 @@ function ChatWidgetInner({
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); }
               }}
-              placeholder={`Escribile a ${displayName}...`}
+              placeholder={`Escríbele a ${displayName}...`}
               aria-label="Mensaje"
               maxLength={maxLength}
               disabled={loading}

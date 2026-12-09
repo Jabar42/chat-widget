@@ -91,7 +91,7 @@ El historial del servidor reemplaza lo que hay en pantalla (trae las respuestas 
 Mientras el paquete no esté en npm (falta el *trusted publisher*), se instala desde el release de GitHub:
 
 ```bash
-npm install https://github.com/Jabar42/chat-widget/releases/download/v0.5.0/tp3-chat-widget-0.5.0.tgz
+npm install https://github.com/Jabar42/chat-widget/releases/download/v0.5.1/tp3-chat-widget-0.5.1.tgz
 ```
 
 ## Personalización con CSS
